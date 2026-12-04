@@ -2,6 +2,7 @@
 """El widget: une las piezas (panel, menu, dibujo...) y lleva los datos y
 los temporizadores."""
 
+import os
 import threading
 import tkinter as tk
 import tkinter.font as tkfont
@@ -10,7 +11,7 @@ from . import tema as T
 from . import actualizaciones
 from .tema import apply_theme, apply_scale, px, mpx
 from .canal import APP_NAME
-from .config import load_cfg, save_cfg
+from .config import load_cfg, save_cfg, esperar_guardados
 from .api import (fetch_session, NoKey, KeyExpired, countdown,
                   countdown_clock, _reset_secs, REFRESH_MS, TOPMOST_MS,
                   Frenado, REFRESH_FRENADO_MS, FRENADO_DURA_MS)
@@ -18,7 +19,7 @@ from .sistema import (_dpi_aware, round_corners, asegurar_fuera_de_barra,
                       log_error, tapado)
 from .panel import Panel
 from .menu import Menu
-from .ajustes import Ajustes
+from .ajustes import Ajustes, _GUARDAR_LOCK
 from .dibujo import Dibujo
 from .dialogos import Dialogos
 from .posicion import Posicion
@@ -173,17 +174,17 @@ class Glass(Panel, Menu, Ajustes, Dibujo, Dialogos, Posicion):
     def _fetch_una(self):
         try:
             pct, reset_iso, data = fetch_session()
-            self.root.after(0, self._apply, pct, reset_iso, None, data)
+            self._desde_hilo(self._apply, pct, reset_iso, None, data)
         except Frenado:
             # Claude pide calma: se mantienen los ultimos datos y se consulta
             # cada 30 s durante un rato, en vez de cada 15
-            self.root.after(0, self._frenado)
+            self._desde_hilo(self._frenado)
         except NoKey:
-            self.root.after(0, self._apply, None, None, 'nokey', None)
+            self._desde_hilo(self._apply, None, None, 'nokey', None)
         except KeyExpired:
-            self.root.after(0, self._apply, None, None, 'expired', None)
+            self._desde_hilo(self._apply, None, None, 'expired', None)
         except Exception:
-            self.root.after(0, self._apply, None, None, 'offline', None)
+            self._desde_hilo(self._apply, None, None, 'offline', None)
 
     def _apply(self, pct, reset_iso, err, data=None):
         self._cargando = False
@@ -292,10 +293,7 @@ class Glass(Panel, Menu, Ajustes, Dibujo, Dialogos, Posicion):
     def _tick_actualizaciones(self):
         def mirar():
             nueva = actualizaciones.comprobar()
-            try:
-                self.root.after(0, self._hay_version, nueva)
-            except RuntimeError:
-                pass                       # el widget ya se habia cerrado
+            self._desde_hilo(self._hay_version, nueva)
         threading.Thread(target=mirar, daemon=True).start()
         self.root.after(actualizaciones.COMPROBAR_MS, self._tick_actualizaciones)
 
@@ -360,7 +358,7 @@ class Glass(Panel, Menu, Ajustes, Dibujo, Dialogos, Posicion):
                 ok = actualizaciones.instalar(url_exe)
             except Exception as ex:
                 log_error(f'ACTUALIZACION FALLIDA\n  {ex}')
-            self.root.after(0, terminar, ok)
+            self._desde_hilo(terminar, ok)
 
         def terminar(ok):
             if ok:
@@ -375,10 +373,48 @@ class Glass(Panel, Menu, Ajustes, Dibujo, Dialogos, Posicion):
                 f'  {pagina or actualizaciones.ULTIMA_URL}')
         threading.Thread(target=bajar, daemon=True).start()
 
+    def _desde_hilo(self, fn, *args):
+        """Pasa un resultado de un hilo de fondo a la ventana.
+
+        Si el widget ya se ha cerrado no hace nada: antes el hilo seguia
+        tocando una ventana destruida, fallaba y Windows mostraba un error
+        al cerrar."""
+        if getattr(self, '_cerrando', False):
+            return
+        try:
+            self.root.after(0, fn, *args)
+        except (RuntimeError, tk.TclError):
+            pass
+
     def close(self, e=None):
-        self._panel_ocultar()
-        self._save_pos()
-        self.root.destroy()
+        if getattr(self, '_cerrando', False):
+            return                     # doble clic en la X
+        self._cerrando = True
+        for paso in (self._panel_ocultar, self._save_pos):
+            try:
+                paso()
+            except Exception:
+                pass
+        try:
+            self.root.destroy()
+        except tk.TclError:
+            pass
 
     def run(self):
         self.root.mainloop()
+        self._salir()
+
+    @staticmethod
+    def _salir():
+        """Termina el proceso en cuanto se cierra la ventana.
+
+        Las consultas a Claude van en hilos de fondo. Si una acababa justo
+        despues de cerrar, era ese hilo el que borraba la ventana, y Tcl/Tk
+        (la libreria de las ventanas) aborta si se borra desde otro hilo:
+        "Tcl_AsyncDelete: async handler deleted by the wrong thread". Eso es
+        el error de Windows que salia al cerrar. Se espera a que acabe
+        cualquier guardado de ajustes y se sale sin mas."""
+        if _GUARDAR_LOCK.acquire(timeout=5):     # tema, color y tamano
+            _GUARDAR_LOCK.release()
+        esperar_guardados(5)                     # cuentas y posicion
+        os._exit(0)

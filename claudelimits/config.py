@@ -205,6 +205,13 @@ def load_cfg():
 _SAVE_LOCK = threading.Lock()
 
 
+def esperar_guardados(segundos=5):
+    """Espera (como mucho unos segundos) a que acabe un guardado en curso.
+    Se usa al cerrar, para no cortar a medias el archivo de ajustes."""
+    if _SAVE_LOCK.acquire(timeout=segundos):
+        _SAVE_LOCK.release()
+
+
 def save_cfg(cfg, durable=True):
     """Guarda en TODAS las rutas escribibles. Devuelve True si alguna fue bien.
 
