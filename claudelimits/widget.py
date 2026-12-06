@@ -13,7 +13,8 @@ from .canal import APP_NAME
 from .config import load_cfg, save_cfg, CAMBIO
 from .api import (fetch_session, NoKey, KeyExpired, countdown,
                   countdown_clock, _reset_secs, REFRESH_MS, TOPMOST_MS,
-                  Frenado, REFRESH_FRENADO_MS, FRENADO_DURA_MS)
+                  Frenado, REFRESH_FRENADO_MS, FRENADO_DURA_MS,
+                  SIN_RESPUESTA_MAX)
 from .sistema import (_dpi_aware, round_corners, asegurar_fuera_de_barra,
                       log_error, tapado)
 from .panel import Panel
@@ -121,6 +122,8 @@ class Glass(Panel, Menu, Ajustes, Dibujo, Dialogos, Posicion):
         self._hover_cerrar_id = None
         self._consultando = False
         self._tanda = 0              # sube al cambiar de cuenta (ver refresh)
+        self._sin_respuesta = 0      # consultas seguidas sin respuesta
+        self._tanda_vista = None     # tanda de la ultima cifra pintada
         self._repetir = False
         self._reset_pedido = None
         self._instalando = False
@@ -225,6 +228,16 @@ class Glass(Panel, Menu, Ajustes, Dibujo, Dialogos, Posicion):
         if tanda is not None and tanda != self._tanda:
             return                   # respuesta de la cuenta anterior
         self._cargando = False
+        if err == 'offline':
+            # Un tropiezo suelto (wifi que parpadea, portatil que despierta)
+            # no borra la cifra: 'Sin conexion' sale a la tercera consulta
+            # seguida sin respuesta. Solo si la cifra es de esta cuenta.
+            self._sin_respuesta += 1
+            if (self._sin_respuesta < SIN_RESPUESTA_MAX and self.pct is not None
+                    and self.key_state == 'ok' and self._tanda_vista == self._tanda):
+                return
+        else:
+            self._sin_respuesta = 0
         if err:
             self.key_state = err
             self.pct = None
@@ -246,6 +259,7 @@ class Glass(Panel, Menu, Ajustes, Dibujo, Dialogos, Posicion):
             self._render_all()
             return
         self.key_state = 'ok'
+        self._tanda_vista = self._tanda
         self.status_msg = None
         self.usage = data or {}
         self.pct = pct

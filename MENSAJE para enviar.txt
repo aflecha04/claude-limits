@@ -1,12 +1,14 @@
-Claude Limits 1.0 (antes ClaudeGlass)
+Claude Limits 1.2
 
 NUEVO
-- Nuevo nombre: Claude Limits.
-- Inicias sesion desde el propio widget, sin copiar ninguna clave.
-- Varias cuentas de Claude: eliges cual ver desde el menu.
-- Menu renovado.
-- Tu clave se guarda en la caja fuerte de Windows, no en un archivo.
-- Te avisa cuando hay version nueva y se instala con un clic.
+- Mas fiable: al llegar la hora del reinicio ya no se pone a consultar sin parar.
+- "Sin conexion" solo sale si de verdad no hay conexion (un corte de un momento ya no borra la cifra).
+- "Clave caducada" solo sale si la clave ha caducado de verdad.
+- No se pierden el tema ni la cuenta elegida al cambiarlos.
+- La actualizacion comprueba la descarga antes de instalarla.
 
-INSTALAR
-Doble clic en INSTALAR.bat. Si venias de ClaudeGlass, se conserva tu cuenta. Si Windows avisa: Mas informacion > Ejecutar de todas formas.
+ACTUALIZAR
+Si ya lo tienes, el propio widget te avisa y se instala con un clic. Si vienes de la 1.1 y tras actualizar no se abre solo, abrelo una vez desde el menu Inicio.
+
+INSTALAR DE CERO
+Doble clic en INSTALAR.bat. Si Windows avisa: Mas informacion > Ejecutar de todas formas.

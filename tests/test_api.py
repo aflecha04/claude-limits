@@ -310,3 +310,27 @@ def test_nombre_corto():
     assert api.nombre_corto_org("ana@example.com's Organization") == 'ana'
     assert api.nombre_corto_org('Equipo’s Individual Org') == 'Equipo'
     assert api.nombre_corto_org('') == ''
+
+
+def test_el_filtro_contra_robots_no_es_una_clave_caducada(datos, monkeypatch):
+    """Un 403 con una pagina de Cloudflare es un corte de paso: fallo de
+    conexion. Solo el 401 y el 403 del propio Claude dicen 'Clave caducada'."""
+    config.anadir_cuenta(clave('a'), 'Ana', 'ana@example.com')
+    web = 'HTTP/2 403 \r\nserver: cloudflare\r\n\r\n<!DOCTYPE html><html><title>Just a moment...</title></html>'
+    monkeypatch.setattr(api, '_curl', lambda *a, **k: web)
+    with pytest.raises(RuntimeError):
+        api.fetch_session()
+    monkeypatch.setattr(api, '_curl', lambda *a, **k: respuesta({}, 403, ['cf-mitigated: challenge']))
+    with pytest.raises(RuntimeError):
+        api.fetch_session()
+    for estado in (401, 403):
+        monkeypatch.setattr(api, '_curl', lambda *a, estado=estado, **k: respuesta({'error': 'x'}, estado))
+        with pytest.raises(api.KeyExpired):
+            api.fetch_session()
+        with pytest.raises(api.KeyExpired):
+            api.info_cuenta(clave('a'))
+    # una pagina web cualquiera con 403 (sin rastro del filtro) sigue siendo 'Clave caducada'
+    monkeypatch.setattr(api, '_curl', lambda *a, **k: 'HTTP/2 403 \r\n\r\n<html>Forbidden</html>')
+    with pytest.raises(api.KeyExpired):
+        api.fetch_session()
+    assert config.load_cfg()['session_key'] == clave('a')
