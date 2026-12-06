@@ -16,6 +16,7 @@ UA = ('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
 
 REFRESH_MS = 15_000           # consulta cada 15 s
 REFRESH_FRENADO_MS = 30_000   # si Claude pide calma (429), cada 30 s un rato
+SIN_RESPUESTA_MAX = 3         # consultas seguidas sin respuesta para decir 'Sin conexion'
 FRENADO_DURA_MS = 10 * 60_000  # ...durante 10 minutos; luego, vuelta a 15 s
 TOPMOST_MS = 600              # re-afirmar siempre-encima
 
@@ -78,6 +79,28 @@ def _status(headers):
     return int(m.group(1)) if m else 0
 
 
+def _comprobar_acceso(headers, body=''):
+    """KeyExpired si Claude rechaza la clave (401, o 403 con su respuesta).
+
+    Un 403 con una pagina web no viene de Claude: es el filtro contra
+    robots que tiene delante (Cloudflare), que a veces corta el paso unos
+    minutos. La clave sigue valiendo, asi que cuenta como fallo de conexion:
+    antes salia 'Clave caducada' y se iniciaba sesion otra vez sin motivo.
+    """
+    estado = _status(headers)
+    if estado == 401:
+        raise KeyExpired('Clave caducada')
+    if estado == 403:
+        web = body.lstrip()[:4000].lower()
+        filtro = (re.search(r'^cf-mitigated:', headers, re.I | re.M)
+                  or (web.startswith('<') and ('cloudflare' in web
+                                               or 'just a moment' in web
+                                               or 'cf-' in web)))
+        if filtro:
+            raise RuntimeError('paso cortado por el filtro (403)')
+        raise KeyExpired('Clave caducada')
+
+
 def listar_orgs(cfg):
     """[(uuid, nombre, sirve_para_chat)] de las organizaciones de la cuenta.
 
@@ -85,8 +108,7 @@ def listar_orgs(cfg):
     Enterprise) y alguna solo de API, que no tiene consumo de chat.
     """
     headers, body = _split(_curl(ORGS_URL, f"sessionKey={cfg['session_key']}"))
-    if _status(headers) in (401, 403):
-        raise KeyExpired('Clave caducada')
+    _comprobar_acceso(headers, body)
     orgs = json.loads(body)
     out = []
     for o in (orgs if isinstance(orgs, list) else []):
@@ -146,8 +168,7 @@ ACCOUNT_URL = 'https://claude.ai/api/account'
 def info_cuenta(clave):
     """(nombre, correo) de la cuenta de esa sessionKey."""
     headers, body = _split(_curl(ACCOUNT_URL, f'sessionKey={clave}'))
-    if _status(headers) in (401, 403):
-        raise KeyExpired('Clave caducada')
+    _comprobar_acceso(headers, body)
     d = json.loads(body)
     d = d.get('account', d) if isinstance(d, dict) else {}
     email = str(d.get('email_address') or '').strip()
@@ -190,9 +211,8 @@ def fetch_session():
     cookie = f"sessionKey={cfg['session_key']}; lastActiveOrg={cfg['org_id']}"
     headers, body = _split(_curl(API_URL.format(cfg['org_id']), cookie))
 
-    if _status(headers) in (401, 403):
-        # NUNCA borrar la clave guardada: solo avisar
-        raise KeyExpired('Clave caducada')
+    # NUNCA borrar la clave guardada: solo avisar
+    _comprobar_acceso(headers, body)
     if _status(headers) == 429:
         raise Frenado('demasiadas consultas')
 

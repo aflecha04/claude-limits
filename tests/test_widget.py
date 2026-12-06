@@ -57,6 +57,23 @@ def correr(g, ms):
     g.root.mainloop()
 
 
+def hasta_la_respuesta(g, hechas, n, tope_ms=10000):
+    """Deja el widget funcionando hasta que la consulta numero 'n' ha salido
+    ('hechas' las cuenta) y su respuesta esta pintada, tarde lo que tarde."""
+    def mirar():
+        if len(hechas) >= n and not g._consultando and not g._cargando:
+            g.root.after(20, g.root.quit)      # un respiro para lo que la consulta deja encargado
+        else:
+            g.root.after(10, mirar)
+    tope = g.root.after(tope_ms, g.root.quit)
+    g.root.after(10, mirar)
+    try:
+        g.root.mainloop()
+    finally:
+        g.root.after_cancel(tope)
+    assert len(hechas) >= n and not g._cargando, 'la consulta no ha contestado'
+
+
 def errores(datos):
     ruta = os.path.join(datos.dirs[0], 'error.log')
     return open(ruta, encoding='utf-8').read() if os.path.exists(ruta) else ''
@@ -203,6 +220,31 @@ def test_sin_clave_con_clave_caducada_y_sin_conexion(abrir, datos):
     g.refresh()
     correr(g, 400)
     assert (g.key_state, g.status_msg) == ('nokey', 'Inicia sesión')
+
+
+def test_un_fallo_suelto_no_borra_la_cifra(abrir):
+    """'Sin conexion' sale a la tercera consulta seguida sin respuesta; con
+    una o dos se mantiene la ultima cifra. Al volver, todo sigue normal."""
+    plan = iter(['ok', 'mal', 'mal', 'ok', 'mal', 'mal', 'mal', 'ok'])
+    reinicio = fecha(hours=2)
+
+    hechas = []
+
+    def consulta():
+        hechas.append(1)
+        if next(plan) == 'mal':
+            raise RuntimeError('sin red')
+        return uso(30, reinicio)
+    g = abrir(consulta)
+    vistos = []
+    for n in range(8):
+        if n:
+            g.refresh()
+        hasta_la_respuesta(g, hechas, n + 1)
+        vistos.append((g.pct, g.status_msg))
+    sin = (None, 'Sin conexión')
+    assert vistos == [(30, None), (30, None), (30, None), (30, None),
+                      (30, None), (30, None), sin, (30, None)]
 
 
 def test_claude_pide_calma_y_se_consulta_mas_despacio(abrir):
