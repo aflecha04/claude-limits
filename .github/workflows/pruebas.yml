@@ -1,0 +1,53 @@
+name: Pruebas
+
+# Comprueban el widget en cada cambio, en un Windows de verdad: GitHub lo
+# pone, no hace falta tu ordenador. No usan ninguna cuenta de Claude ni
+# salen a claude.ai: las respuestas se inventan.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pruebas-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pruebas:
+    name: Pruebas (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.14'
+      - run: python -m pip install pillow pytest
+      - name: Pruebas (Windows)
+        if: runner.os == 'Windows'
+        run: python -m pytest tests -rs
+      - name: Pruebas (Linux, con pantalla virtual)
+        if: runner.os != 'Windows'
+        run: xvfb-run -a python -m pytest tests -rs
+
+  exe:
+    name: El .exe de verdad (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 15
+    env:
+      CL_PRUEBA_REAL: '1'
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.14'
+      - run: python -m pip install pillow pytest pyinstaller
+      - run: python -m pytest tests/test_actualizacion_real.py -rxXs -v

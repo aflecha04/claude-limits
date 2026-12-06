@@ -7,7 +7,7 @@ import tkinter as tk
 from . import tema as T
 from .tema import (apply_theme, apply_accent, apply_scale, px, mpx,
                    Image, ImageDraw, ImageTk)
-from .config import load_cfg, save_cfg
+from .config import load_cfg, save_cfg, CAMBIO
 from .sistema import round_corners
 
 
@@ -231,7 +231,7 @@ class Ajustes:
         guardado uno anterior. Ahora se guardan los tres juntos, en orden.
         """
         def _persist():
-            with _GUARDAR_LOCK:
+            with _GUARDAR_LOCK, CAMBIO:
                 cfg = load_cfg()
                 cfg['theme'] = T.THEME
                 cfg['accent'] = T.ACCENT_NAME

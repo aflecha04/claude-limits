@@ -7,8 +7,8 @@ previsión de si llegarás al reinicio.
 
 ## Descargar e instalar
 
-1. Ve a [**Releases**](../../releases/latest) y descarga
-   `Claude-Limits-1.1.zip`.
+1. Ve a [**Releases**](../../releases/latest) y descarga el `.zip`
+   (`Claude-Limits-` y el número de versión).
 2. Descomprímelo entero en una carpeta.
 3. Doble clic en `INSTALAR.bat`.
 4. Pulsa **Abrir ventana** e inicia sesión en Claude como siempre: la ventana
@@ -44,3 +44,10 @@ El widget solo habla con `claude.ai` (para leer tu consumo) y con GitHub
 Hace falta Python 3 con `pillow` y `pyinstaller`. `COMPILAR.bat` genera
 `Claude Limits.exe`; `COMPILAR PRUEBA.bat` genera una copia de prueba que
 convive con la instalada.
+
+## Pruebas
+
+En `tests/`. GitHub las ejecuta solas en cada cambio, en Windows (también
+empaqueta el `.exe`, lo abre y prueba que se actualiza y se vuelve a abrir)
+y en Linux. No usan ninguna cuenta de Claude: las respuestas se inventan.
+En tu equipo: `python -m pip install pytest` y `python -m pytest tests`.
