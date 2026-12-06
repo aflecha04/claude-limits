@@ -5,6 +5,7 @@ build/
 dist/
 *.spec
 __pycache__/
+.pytest_cache/
 *.pyc
 
 # Configuracion personal: contiene la sessionKey

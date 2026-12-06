@@ -204,6 +204,13 @@ def load_cfg():
 
 _SAVE_LOCK = threading.Lock()
 
+# Leer, cambiar y guardar es UNA operacion. Sin este cerrojo, dos cambios a
+# la vez (la consulta en segundo plano que apunta las organizaciones y la
+# persona cambiando de tema o de cuenta) leian lo mismo y el que guardaba el
+# ultimo borraba el cambio del otro. Quien haga leer-cambiar-guardar lo hace
+# dentro de 'with CAMBIO:'. Es reentrante: se puede anidar.
+CAMBIO = threading.RLock()
+
 
 def save_cfg(cfg, durable=True):
     """Guarda en TODAS las rutas escribibles. Devuelve True si alguna fue bien.
@@ -257,9 +264,43 @@ def _sin_cuenta_aplanada(cfg):
     return cfg
 
 
+def guardar_en_cuenta(cid, durable=True, **campos):
+    """Cambia datos de UNA cuenta (session_key, org_id, orgs) y nada mas.
+
+    Relee la configuracion justo antes de guardar, asi que no pisa lo que
+    haya cambiado mientras tanto (otra cuenta activa, tema, tamano...). Si
+    la cuenta ya no existe (la han quitado), no hace nada.
+    Un campo vacio se borra, igual que en save_cfg.
+    """
+    global _BOVEDA_FALLA
+    with CAMBIO:
+        cfg = _sin_cuenta_aplanada(load_cfg())
+        cuenta = next((c for c in cfg['cuentas'] if c['id'] == cid), None)
+        if cuenta is None:
+            return False
+        for k in ('org_id', 'orgs'):
+            if k in campos:
+                if campos[k]:
+                    cuenta[k] = campos[k]
+                else:
+                    cuenta.pop(k, None)
+        clave = campos.get('session_key')
+        if clave:
+            cuenta.pop('session_key', None)
+            if not boveda.guardar(_boveda_de(cid), clave):
+                _BOVEDA_FALLA = True
+                cuenta['session_key'] = clave         # plan B: en el archivo
+        return save_cfg(cfg, durable=durable)
+
+
 def anadir_cuenta(clave, nombre=None, email=None):
     """Guarda una cuenta nueva (o renueva la clave de una que ya estaba, si
     coincide el correo) y la deja activa."""
+    with CAMBIO:
+        return _anadir_cuenta(clave, nombre, email)
+
+
+def _anadir_cuenta(clave, nombre, email):
     cfg = _sin_cuenta_aplanada(load_cfg())
     cuenta = None
     if email:
@@ -280,29 +321,41 @@ def anadir_cuenta(clave, nombre=None, email=None):
 
 
 def activar_cuenta(cid):
-    cfg = _sin_cuenta_aplanada(load_cfg())
-    if any(c['id'] == cid for c in cfg['cuentas']):
-        cfg['cuenta_activa'] = cid
-        return save_cfg(cfg)
-    return False
+    with CAMBIO:
+        cfg = _sin_cuenta_aplanada(load_cfg())
+        if any(c['id'] == cid for c in cfg['cuentas']):
+            cfg['cuenta_activa'] = cid
+            return save_cfg(cfg)
+        return False
 
 
 def quitar_cuenta(cid):
     """Olvida una cuenta: la quita de la lista y borra su clave."""
-    cfg = _sin_cuenta_aplanada(load_cfg())
-    cfg['cuentas'] = [c for c in cfg['cuentas'] if c['id'] != cid]
-    boveda.borrar(_boveda_de(cid))
-    if cfg.get('cuenta_activa') == cid:
-        cfg['cuenta_activa'] = (cfg['cuentas'][0]['id']
-                                if cfg['cuentas'] else None)
-    return save_cfg(cfg)
+    with CAMBIO:
+        cfg = _sin_cuenta_aplanada(load_cfg())
+        cfg['cuentas'] = [c for c in cfg['cuentas'] if c['id'] != cid]
+        boveda.borrar(_boveda_de(cid))
+        if cfg.get('cuenta_activa') == cid:
+            cfg['cuenta_activa'] = (cfg['cuentas'][0]['id']
+                                    if cfg['cuentas'] else None)
+        return save_cfg(cfg)
 
 
-def poner_datos_cuenta(nombre, email):
-    """Nombre y correo de la cuenta activa (se averiguan al conectar)."""
+def poner_datos_cuenta(nombre, email, cid=None):
+    """Nombre y correo de la cuenta activa (se averiguan al conectar).
+
+    Con 'cid', solo si esa sigue siendo la cuenta activa: los datos se
+    piden por internet y, si entretanto se ha cambiado de cuenta, ponerlos
+    en la nueva la dejaria con el nombre de la otra.
+    """
+    with CAMBIO:
+        return _poner_datos_cuenta(nombre, email, cid)
+
+
+def _poner_datos_cuenta(nombre, email, cid):
     cfg = _sin_cuenta_aplanada(load_cfg())
     activa = _activa(cfg)
-    if activa is None:
+    if activa is None or (cid is not None and activa['id'] != cid):
         return False
     # si ya habia otra cuenta con ese correo, es la misma: se queda una
     for c in list(cfg['cuentas']):

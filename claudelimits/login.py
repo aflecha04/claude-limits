@@ -255,3 +255,6 @@ def iniciar_sesion(cancelar=lambda: False):
         except Exception:
             pass
         _cerrar_restos(perfil)
+        # el perfil ya no hace falta y dentro queda la sesion recien
+        # abierta: fuera. (El siguiente inicio de sesion crea uno nuevo.)
+        shutil.rmtree(perfil, ignore_errors=True)

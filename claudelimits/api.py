@@ -6,7 +6,7 @@ import json
 import subprocess
 from datetime import datetime, timezone, timedelta
 
-from .config import load_cfg, save_cfg, poner_datos_cuenta
+from .config import load_cfg, save_cfg, poner_datos_cuenta, guardar_en_cuenta
 
 # ─── API ────────────────────────────────────────────────────────────────
 API_URL  = 'https://claude.ai/api/organizations/{}/usage'
@@ -34,14 +34,28 @@ class KeyExpired(PermissionError):
 
 
 # ─── Datos ──────────────────────────────────────────────────────────────
+def _entre_comillas(valor):
+    """El valor, escrito como lo quiere curl en su entrada de opciones."""
+    limpio = str(valor).replace('\r', '').replace('\n', '')
+    return '"' + limpio.replace('\\', '\\\\').replace('"', '\\"') + '"'
+
+
 def _curl(url, cookie=None, extra=()):
-    cabeceras = ['-H', f'User-Agent: {UA}']
+    # las cabeceras, en el mismo orden de siempre: navegador, cookie, plataforma
+    orden = ['curl', '-s', '-D', '-', '-H', f'User-Agent: {UA}']
+    entrada = None
     if cookie:
-        cabeceras += ['-H', f'Cookie: {cookie}',
-                      '-H', 'anthropic-client-platform: web_claude_ai']
+        # La cookie lleva la sessionKey, que es la llave de la cuenta. No va
+        # en la linea de comandos (que cualquier programa del equipo puede
+        # leer y que los registros de seguridad de las empresas guardan):
+        # se le pasa a curl por su entrada, con '-K -'.
+        entrada = ('header = ' + _entre_comillas(f'Cookie: {cookie}') + '\n'
+                   'header = "anthropic-client-platform: web_claude_ai"\n'
+                   ).encode('utf-8')
+        orden += ['-K', '-']
     r = subprocess.run(
-        ['curl', '-s', '-D', '-', *cabeceras, *extra, url],
-        capture_output=True, timeout=20,
+        [*orden, *extra, url],
+        input=entrada, capture_output=True, timeout=20,
         creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
     if r.returncode != 0:
         raise RuntimeError(r.stderr.decode('utf-8', 'replace').strip()
@@ -105,11 +119,26 @@ def resolve_org(cfg):
     cfg['orgs'] = orgs_con_chat(orgs)
     con_chat = [u for u, _n, c in orgs if c]
     cfg['org_id'] = (con_chat or [orgs[0][0]])[0]
-    save_cfg(cfg)
+    _guardar(cfg, orgs=cfg['orgs'], org_id=cfg['org_id'])
     return cfg['org_id']
 
 
+def _guardar(cfg, **campos):
+    """Guarda datos de la cuenta con la que se hizo la consulta, y solo eso.
+
+    La consulta va en segundo plano y tarda: mientras, la persona puede
+    haber cambiado de cuenta, de tema o de tamano. Si aqui se guardara la
+    configuracion entera tal como se leyo al empezar, se perderia ese
+    cambio. Por eso se relee y se toca solo la cuenta consultada.
+    """
+    cid = cfg.get('cuenta_activa')
+    if cid:
+        return guardar_en_cuenta(cid, **campos)
+    return save_cfg(cfg)                 # config antigua, aun sin cuentas
+
+
 _ORGS_AL_DIA = set()
+_NOMBRE_PEDIDO = set()
 
 ACCOUNT_URL = 'https://claude.ai/api/account'
 
@@ -145,12 +174,13 @@ def fetch_session():
         raise NoKey('Falta sessionKey')
     if not cfg.get('org_id'):
         resolve_org(cfg)
+        _ORGS_AL_DIA.add(cfg.get('cuenta_activa'))    # la lista ya es de ahora
     elif not cfg.get('orgs') or cfg.get('cuenta_activa') not in _ORGS_AL_DIA:
         # la lista de organizaciones se repasa una vez por sesion y cuenta:
         # por si viene de una version que no la guardaba o han cambiado
         try:
             cfg['orgs'] = orgs_con_chat(listar_orgs(cfg))
-            save_cfg(cfg)
+            _guardar(cfg, orgs=cfg['orgs'])
             _ORGS_AL_DIA.add(cfg.get('cuenta_activa'))
         except KeyExpired:
             raise
@@ -170,14 +200,19 @@ def fetch_session():
     km = re.search(r'sessionKey=(sk-ant-[^;\s]+)', headers)
     if km and len(km.group(1)) > 30 and km.group(1) != cfg.get('session_key'):
         cfg['session_key'] = km.group(1)
-        save_cfg(cfg)
+        _guardar(cfg, session_key=cfg['session_key'])
 
     # cuentas que vienen de una version anterior: se les pone nombre una vez
     activa = next((c for c in cfg.get('cuentas') or []
                    if c.get('id') == cfg.get('cuenta_activa')), None)
-    if activa is not None and not activa.get('email'):
+    if (activa is not None and not activa.get('email')
+            and activa.get('id') not in _NOMBRE_PEDIDO):
+        # una vez por sesion y cuenta: si Claude no da el correo, antes se
+        # volvia a pedir en cada consulta (el doble de llamadas, siempre)
+        _NOMBRE_PEDIDO.add(activa.get('id'))
         try:
-            poner_datos_cuenta(*info_cuenta(cfg['session_key']))
+            poner_datos_cuenta(*info_cuenta(cfg['session_key']),
+                               cid=activa.get('id'))
         except Exception:
             pass
 
@@ -265,13 +300,27 @@ def nombre_de_modelo(data, campo):
     return campo.replace('seven_day_', '').replace('_', ' ').title()
 
 
+def _instante(iso_str):
+    """La fecha de reinicio como instante con zona horaria, o None.
+
+    Si algun dia llegara sin zona se toma como UTC: restar una fecha sin
+    zona de otra con zona es un error que dejaba el widget sin actualizar.
+    """
+    try:
+        t = datetime.fromisoformat(iso_str)
+    except (ValueError, TypeError):
+        return None
+    if t.tzinfo is None:
+        t = t.replace(tzinfo=timezone.utc)
+    return t
+
+
 def countdown(iso_str):
     """'4h 38m' / '12m' / 'pronto' hasta el reinicio."""
     if not iso_str:
         return ''
-    try:
-        target = datetime.fromisoformat(iso_str)
-    except (ValueError, TypeError):
+    target = _instante(iso_str)
+    if target is None:
         return ''
     secs = (target - datetime.now(timezone.utc)).total_seconds()
     if secs <= 0:
@@ -286,9 +335,8 @@ def countdown(iso_str):
 
 
 def _reset_secs(iso_str):
-    try:
-        target = datetime.fromisoformat(iso_str)
-    except (ValueError, TypeError):
+    target = _instante(iso_str)
+    if target is None:
         return 0
     return int((target - datetime.now(timezone.utc)).total_seconds())
 

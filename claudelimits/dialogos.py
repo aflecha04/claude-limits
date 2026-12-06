@@ -12,7 +12,8 @@ from .canal import APP_NAME, VERSION
 from .config import (load_cfg, save_cfg, cfg_dirs, CFG_NAME, _read_json,
                      clean_key, key_looks_real)
 from .api import listar_orgs, orgs_con_chat, nombre_org, info_cuenta, KeyExpired
-from .config import anadir_cuenta, activar_cuenta, quitar_cuenta
+from .config import (anadir_cuenta, activar_cuenta, quitar_cuenta,
+                     guardar_en_cuenta)
 from . import login
 from .sistema import (_mi_ruta, autostart_activar, autostart_estado,
                       autostart_vetado, round_corners)
@@ -26,9 +27,10 @@ class Dialogos:
         activo = (autostart_estado() or '').lower() == _mi_ruta().lower()
         ok = autostart_activar(not activo)
         self._arranca_cache = None             # el menu lo vuelve a leer
-        cfg = load_cfg()
-        cfg['autostart'] = (not activo)
-        save_cfg(cfg, durable=False)
+        with C.CAMBIO:
+            cfg = load_cfg()
+            cfg['autostart'] = (not activo)
+            save_cfg(cfg, durable=False)
         if not ok:
             self._text_window(
                 f'{APP_NAME}  -  arranque',
@@ -216,12 +218,13 @@ class Dialogos:
         tk.Frame(cuerpo, bg=T.MENU_BG, height=mpx(10)).pack(fill='x')
 
         def elegir(uuid):
-            c = load_cfg()
-            c['org_id'] = uuid
-            save_cfg(c)
+            with C.CAMBIO:
+                c = load_cfg()
+                c['org_id'] = uuid
+                save_cfg(c)
             self._orgdlg = None
             w.destroy()
-            self.refresh()
+            self._refrescar_ya()
 
         def pintar(orgs, actual):
             for h in lista.winfo_children():
@@ -241,8 +244,14 @@ class Dialogos:
                 return
             if not orgs:
                 return
-            c['orgs'] = orgs
-            save_cfg(c, durable=False)
+            # solo la lista de esa cuenta: la consulta tarda y, si se
+            # guardara todo lo leido al empezar, pisaria cualquier cambio
+            # hecho entretanto (p. ej. la organizacion recien elegida)
+            if c.get('cuenta_activa'):
+                guardar_en_cuenta(c['cuenta_activa'], durable=False, orgs=orgs)
+            else:
+                c['orgs'] = orgs
+                save_cfg(c, durable=False)
 
             def mostrar():
                 if w.winfo_exists():
@@ -262,7 +271,7 @@ class Dialogos:
         self.reset_iso = None
         self.status_msg = None
         self._render_all()
-        self.refresh()
+        self._refrescar_ya()
 
     def _cambiar_cuenta(self, cid):
         if activar_cuenta(cid):

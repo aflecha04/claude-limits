@@ -13,7 +13,7 @@ desarrollo, con el argumento --prueba.
 import os
 import sys
 
-VERSION = '1.1'
+VERSION = '1.2'
 
 
 def _es_prueba():

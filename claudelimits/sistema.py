@@ -87,7 +87,7 @@ def _mi_ruta():
     if getattr(sys, 'frozen', False):
         return os.path.abspath(sys.executable)
     return os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                        'claude_glass.pyw')
+                        'claude_limits.pyw')
 
 
 def autostart_estado():
@@ -248,19 +248,33 @@ def work_area(x, y):
 # ventana sin marco como esta a veces la deja en coordenadas donde ya no hay
 # ninguna pantalla: sigue abierta, pero no se ve. Por eso el widget vigila
 # el mapa de pantallas y recuerda una posicion para cada configuracion.
+_TIPO_ENUM = None
+
+
+def _tipo_enum():
+    """El tipo de la funcion que Windows llama por cada pantalla.
+
+    Se crea UNA vez. Antes se creaba en cada consulta (cada 2 segundos), y
+    Python guarda para siempre cada tipo de funcion que se crea: el widget
+    iba ocupando un poco mas de memoria cada 2 segundos, sin parar, y a los
+    pocos dias abierto eran cientos de megas.
+    """
+    global _TIPO_ENUM
+    if _TIPO_ENUM is None:
+        import ctypes
+        from ctypes import wintypes
+        _TIPO_ENUM = ctypes.WINFUNCTYPE(
+            ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p,
+            ctypes.POINTER(wintypes.RECT), ctypes.c_ssize_t)
+    return _TIPO_ENUM
+
+
 def monitores():
     """Rectangulos (l, t, r, b) de cada pantalla conectada; [] fuera de Windows."""
     try:
         import ctypes
 
-        class RECT(ctypes.Structure):
-            _fields_ = [('left', ctypes.c_long), ('top', ctypes.c_long),
-                        ('right', ctypes.c_long), ('bottom', ctypes.c_long)]
-
         res = []
-        PROC = ctypes.WINFUNCTYPE(ctypes.c_int, ctypes.c_void_p,
-                                  ctypes.c_void_p, ctypes.POINTER(RECT),
-                                  ctypes.c_ssize_t)
 
         def _cb(_hmon, _hdc, lprc, _data):
             r = lprc.contents
@@ -268,7 +282,7 @@ def monitores():
                 res.append((r.left, r.top, r.right, r.bottom))
             return 1
 
-        cb = PROC(_cb)
+        cb = _tipo_enum()(_cb)
         ctypes.windll.user32.EnumDisplayMonitors(None, None, cb, 0)
         return sorted(res)
     except Exception:

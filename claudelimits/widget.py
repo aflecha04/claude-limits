@@ -10,7 +10,7 @@ from . import tema as T
 from . import actualizaciones
 from .tema import apply_theme, apply_scale, px, mpx
 from .canal import APP_NAME
-from .config import load_cfg, save_cfg
+from .config import load_cfg, save_cfg, CAMBIO
 from .api import (fetch_session, NoKey, KeyExpired, countdown,
                   countdown_clock, _reset_secs, REFRESH_MS, TOPMOST_MS,
                   Frenado, REFRESH_FRENADO_MS, FRENADO_DURA_MS)
@@ -119,6 +119,12 @@ class Glass(Panel, Menu, Ajustes, Dibujo, Dialogos, Posicion):
         self._arrastrando = False
         self._hover_abrir_id = None
         self._hover_cerrar_id = None
+        self._consultando = False
+        self._tanda = 0              # sube al cambiar de cuenta (ver refresh)
+        self._repetir = False
+        self._reset_pedido = None
+        self._instalando = False
+        self._fallos_vistos = set()
 
         self._build()               # crea tambien el menu contextual
         self._bind_drag()
@@ -157,35 +163,67 @@ class Glass(Panel, Menu, Ajustes, Dibujo, Dialogos, Posicion):
     def refresh(self):
         # una sola consulta a la vez: el temporizador y el boton Actualizar
         # podian lanzar dos seguidas que se pisaban al guardar
-        if getattr(self, '_consultando', False):
+        if self._consultando:
             return
         self._consultando = True
         self._cargando = True
-        self._draw_labels()          # el contador se atenua mientras consulta
-        threading.Thread(target=self._fetch, daemon=True).start()
-
-    def _fetch(self):
         try:
-            self._fetch_una()
+            self._draw_labels()      # el contador se atenua mientras consulta
+            threading.Thread(target=self._fetch, args=(self._tanda,),
+                             daemon=True).start()
+        except Exception:
+            # si no arranca, que no quede marcada como en curso para siempre
+            self._consultando = False
+            self._cargando = False
+            raise
+
+    def _refrescar_ya(self):
+        """Tras cambiar de cuenta o de organizacion.
+
+        Si habia una consulta en camino, es de la cuenta anterior: su
+        respuesta se descarta (lleva otro numero de tanda) y en cuanto
+        vuelve se lanza la buena. Antes esa respuesta se pintaba, y durante
+        15 segundos se veia el consumo de la otra cuenta.
+        """
+        self._tanda += 1
+        if self._consultando:
+            self._repetir = True
+        else:
+            self.refresh()
+
+    def _fetch(self, tanda):
+        try:
+            self._fetch_una(tanda)
         finally:
             self._consultando = False
+            try:
+                self.root.after(0, self._tras_consulta)
+            except Exception:
+                pass                       # el widget ya se habia cerrado
 
-    def _fetch_una(self):
+    def _tras_consulta(self):
+        if self._repetir:
+            self._repetir = False
+            self.refresh()
+
+    def _fetch_una(self, tanda):
         try:
             pct, reset_iso, data = fetch_session()
-            self.root.after(0, self._apply, pct, reset_iso, None, data)
+            self.root.after(0, self._apply, pct, reset_iso, None, data, tanda)
         except Frenado:
             # Claude pide calma: se mantienen los ultimos datos y se consulta
             # cada 30 s durante un rato, en vez de cada 15
             self.root.after(0, self._frenado)
         except NoKey:
-            self.root.after(0, self._apply, None, None, 'nokey', None)
+            self.root.after(0, self._apply, None, None, 'nokey', None, tanda)
         except KeyExpired:
-            self.root.after(0, self._apply, None, None, 'expired', None)
+            self.root.after(0, self._apply, None, None, 'expired', None, tanda)
         except Exception:
-            self.root.after(0, self._apply, None, None, 'offline', None)
+            self.root.after(0, self._apply, None, None, 'offline', None, tanda)
 
-    def _apply(self, pct, reset_iso, err, data=None):
+    def _apply(self, pct, reset_iso, err, data=None, tanda=None):
+        if tanda is not None and tanda != self._tanda:
+            return                   # respuesta de la cuenta anterior
         self._cargando = False
         if err:
             self.key_state = err
@@ -223,12 +261,33 @@ class Glass(Panel, Menu, Ajustes, Dibujo, Dialogos, Posicion):
         else:
             self._cd = ''
         self._render_all()
-        if self.reset_iso and _reset_secs(self.reset_iso) <= 0:
+        if (self.reset_iso and _reset_secs(self.reset_iso) <= 0
+                and self.reset_iso != self._reset_pedido):
+            # El periodo acaba de terminar: se consulta ya, sin esperar al
+            # turno, para ver el nuevo. Pero UNA vez por cada fecha: si la
+            # respuesta sigue trayendo la misma fecha ya pasada, se espera
+            # al turno normal. Antes se volvia a consultar sin pausa (y, con
+            # Claude dormido, cada segundo) hasta que Claude cortaba.
+            self._reset_pedido = self.reset_iso
             self.refresh()
 
+    def _fallo_de(self, que):
+        """Apunta el fallo de un temporizador, una vez por cada uno."""
+        if que in self._fallos_vistos:
+            return
+        self._fallos_vistos.add(que)
+        import traceback
+        log_error(f'FALLO EN {que}\n{traceback.format_exc()}')
+
+    # Los temporizadores se vuelven a programar SIEMPRE, falle lo que falle
+    # dentro: si no, un solo error dejaba el widget parado para siempre con
+    # el ultimo dato que tuviera.
     def _tick_clock(self):
-        if self.pct is not None and self.pct >= 100:
-            self._update_sub()
+        try:
+            if self.pct is not None and self.pct >= 100:
+                self._update_sub()
+        except Exception:
+            self._fallo_de('EL RELOJ')
         self.root.after(1000, self._tick_clock)
 
     # ---- temporizadores ------------------------------------------------
@@ -270,13 +329,16 @@ class Glass(Panel, Menu, Ajustes, Dibujo, Dialogos, Posicion):
     PASO_MS = 15_000
 
     def _tick_countdown(self):
-        if self.pct is not None:
-            self._update_sub()
         self.root.after(self.PASO_MS, self._tick_countdown)
-        self._since = getattr(self, '_since', 0) + self.PASO_MS
-        if self._since >= self._intervalo_ms():
-            self._since = 0
-            self.refresh()
+        try:
+            if self.pct is not None:
+                self._update_sub()
+            self._since = getattr(self, '_since', 0) + self.PASO_MS
+            if self._since >= self._intervalo_ms():
+                self._since = 0
+                self.refresh()
+        except Exception:
+            self._fallo_de('LA CONSULTA PERIODICA')
 
     # ---- arrastre + posicion -------------------------------------------
     def _bind_drag(self):
@@ -290,14 +352,18 @@ class Glass(Panel, Menu, Ajustes, Dibujo, Dialogos, Posicion):
 
     # ---- version nueva ------------------------------------------------
     def _tick_actualizaciones(self):
+        self.root.after(actualizaciones.COMPROBAR_MS, self._tick_actualizaciones)
+
         def mirar():
             nueva = actualizaciones.comprobar()
             try:
                 self.root.after(0, self._hay_version, nueva)
-            except RuntimeError:
+            except Exception:
                 pass                       # el widget ya se habia cerrado
-        threading.Thread(target=mirar, daemon=True).start()
-        self.root.after(actualizaciones.COMPROBAR_MS, self._tick_actualizaciones)
+        try:
+            threading.Thread(target=mirar, daemon=True).start()
+        except Exception:
+            self._fallo_de('BUSCAR VERSION NUEVA')
 
     def _hay_version(self, nueva):
         """Apunta la version nueva (sale en el menu) y, la primera vez que se
@@ -305,11 +371,12 @@ class Glass(Panel, Menu, Ajustes, Dibujo, Dialogos, Posicion):
         self.nueva_version = nueva
         if not nueva:
             return
-        cfg = load_cfg()
-        if cfg.get('version_avisada') == nueva[0]:
-            return
-        cfg['version_avisada'] = nueva[0]
-        save_cfg(cfg, durable=False)
+        with CAMBIO:
+            cfg = load_cfg()
+            if cfg.get('version_avisada') == nueva[0]:
+                return
+            cfg['version_avisada'] = nueva[0]
+            save_cfg(cfg, durable=False)
         self._aviso_version(nueva[0])
 
     def _aviso_version(self, version):
@@ -348,8 +415,9 @@ class Glass(Panel, Menu, Ajustes, Dibujo, Dialogos, Posicion):
 
     def _instalar_actualizacion(self):
         nueva = self.nueva_version
-        if not nueva:
-            return
+        if not nueva or self._instalando:
+            return                   # un segundo clic mientras descarga
+        self._instalando = True
         version, url_exe, pagina = nueva
         self.status_msg = 'Descargando…'
         self._render_all()
@@ -366,6 +434,7 @@ class Glass(Panel, Menu, Ajustes, Dibujo, Dialogos, Posicion):
             if ok:
                 self.close()               # el .bat la sustituye y la reabre
                 return
+            self._instalando = False
             self.status_msg = None
             self._render_all()
             self._text_window(
