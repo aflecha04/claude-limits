@@ -89,16 +89,16 @@ def test_reinicio_ya_pasado_no_dispara_consultas_sin_parar(abrir, datos, pct):
 
 
 def test_al_llegar_la_hora_del_reinicio_consulta_una_vez_sin_esperar_turno(abrir):
-    reinicio = fecha(seconds=1.2)
     llamadas = []
 
     def consulta():
         llamadas.append(time.monotonic())
-        return uso(100, reinicio) if len(llamadas) == 1 else uso(0, None)
+        # el reinicio, 2 segundos despues de la primera respuesta
+        return uso(100, fecha(seconds=2)) if len(llamadas) == 1 else uso(0, None)
     g = abrir(consulta)
     correr(g, 600)
     assert len(llamadas) == 1 and g._sleeping
-    correr(g, 2800)                       # pasa la hora: el reloj lo nota
+    correr(g, 3400)                       # pasa la hora: el reloj lo nota
     assert len(llamadas) == 2
     assert g.pct == 0 and not g._sleeping
 
@@ -124,10 +124,12 @@ def test_un_fallo_en_un_repintado_no_para_las_consultas(abrir, datos, monkeypatc
         return de_verdad()
     g._update_sub = falla_una_vez
     antes = len(llamadas)
+    g._tick_countdown()                   # el fallo cae dentro del temporizador
+    assert len(veces) == 1
     correr(g, 1500)
     assert len(veces) > 3
     assert len(llamadas) >= antes + 4
-    assert g.pct == len(llamadas)
+    assert g.pct >= len(llamadas) - 1     # la ultima puede estar aun en camino
     assert 'fallo de prueba' in errores(datos)
     assert errores(datos).count('FALLO EN') == 1           # se apunta una sola vez
 
@@ -158,12 +160,13 @@ def test_cambiar_de_cuenta_con_una_consulta_en_camino(abrir, datos):
     id_b = config.load_cfg()['cuenta_activa']
     config.activar_cuenta(id_a)
     llamadas, pintados = [], []
+    cambiada = threading.Event()
 
     def consulta():
         cid = config.load_cfg()['cuenta_activa']
         llamadas.append(cid)
         if cid == id_a:
-            time.sleep(0.7)               # la de A tarda
+            cambiada.wait(10)             # la de A no vuelve hasta el cambio
             return uso(11, fecha(hours=2))
         return uso(77, fecha(hours=4))
     g = abrir(consulta)
@@ -173,7 +176,10 @@ def test_cambiar_de_cuenta_con_una_consulta_en_camino(abrir, datos):
         pintados.append(g.pct)
         return de_verdad()
     g._render_all = espia
-    g.root.after(200, lambda: g._cambiar_cuenta(id_b))
+    def cambiar():
+        g._cambiar_cuenta(id_b)
+        cambiada.set()
+    g.root.after(200, cambiar)
     correr(g, 1800)
     assert llamadas == [id_a, id_b]
     assert g.pct == 77
