@@ -148,7 +148,11 @@ def lanzar_cambio(nuevo, destino, carpeta):
     bat = os.path.join(carpeta, 'actualizar.bat')
     with open(bat, 'w', encoding='ascii', newline='') as f:
         f.write(GUION)
-    subprocess.Popen(['cmd', '/c', bat], env=_entorno(nuevo, destino),
+    # Se lanza por su nombre, desde su carpeta: con la ruta entera, 'cmd /c'
+    # parte la orden si la carpeta lleva '&' o parentesis (puede pasar: va
+    # dentro de la carpeta del usuario) y el cambio no llegaba a hacerse.
+    subprocess.Popen(['cmd', '/c', 'actualizar.bat'], cwd=carpeta,
+                     env=_entorno(nuevo, destino),
                      creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
 
 

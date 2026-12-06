@@ -84,6 +84,19 @@ def test_el_programa_reabierto_arranca_limpio(monkeypatch):
     assert env.get('PATH') == os.environ.get('PATH')
 
 
+def test_el_bat_se_lanza_por_su_nombre_desde_su_carpeta(tmp_path, monkeypatch):
+    lanzado = {}
+    monkeypatch.setattr(A.subprocess, 'Popen',
+                        lambda orden, **k: lanzado.update(orden=orden, **k))
+    carpeta = tmp_path / 'Tom & Ana (casa)'
+    carpeta.mkdir()
+    A.lanzar_cambio('nuevo.exe', 'destino.exe', str(carpeta))
+    assert lanzado['orden'] == ['cmd', '/c', 'actualizar.bat']
+    assert lanzado['cwd'] == str(carpeta)
+    assert (carpeta / 'actualizar.bat').read_bytes() == A.GUION.encode('ascii')
+    assert lanzado['env']['CL_NUEVO'] == 'nuevo.exe'
+
+
 # ---- en Windows: el .bat de verdad -------------------------------------
 def _esperar(condicion, segundos):
     limite = time.time() + segundos
