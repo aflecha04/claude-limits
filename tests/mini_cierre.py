@@ -5,7 +5,8 @@ proceso aparte: si Tcl/Tk aborta al cerrar, el proceso no acaba bien (en
 Windows se queda colgado con la ventana "Fatal Error" que veia el usuario).
 
 Uso: python mini_cierre.py <carpeta de datos> <que>
-  que = consulta | version | apariencia | panel
+  que = consulta | version | apariencia | panel | x
+  (x = un clic de verdad en la X del widget, como hace el usuario)
 Tambien se empaqueta como .exe (test_actualizacion_real.py), como el de
 verdad: alli es donde Windows ensena la ventana del error.
 """
@@ -51,7 +52,7 @@ def lenta(segundos):
 
 
 def consulta(*a, **k):
-    if que != 'panel':
+    if que not in ('panel', 'x'):
         lenta(0.8)()
     return 40, None, {'five_hour': {'utilization': 40, 'resets_at': None}}
 
@@ -72,8 +73,22 @@ class Glass(Original):
         if que == 'apariencia':
             self.root.after(50, self._guardar_apariencia)
 
+        def clic_en_la_x():
+            # el raton pasa por encima de la X y hace clic: Tk lo recibe
+            # como un clic de verdad y llama a close() desde dentro del clic
+            x0, y0, x1, y1 = self.cv.bbox(self.id_close)
+            x, y = (x0 + x1) // 2, (y0 + y1) // 2
+            self.cv.event_generate('<Motion>', x=x, y=y)
+            self.cv.event_generate('<ButtonPress-1>', x=x, y=y)
+            self.cv.event_generate('<ButtonRelease-1>', x=x, y=y)
+
         def cerrar_cuando_toque():
-            if que == 'panel':
+            if que == 'x':
+                if self.pct is None:
+                    self.root.after(10, cerrar_cuando_toque)
+                    return
+                self.root.after(300, clic_en_la_x)
+            elif que == 'panel':
                 if self.pct is None:
                     self.root.after(10, cerrar_cuando_toque)
                     return

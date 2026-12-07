@@ -204,6 +204,13 @@ def load_cfg():
 
 _SAVE_LOCK = threading.Lock()
 
+
+def esperar_guardados(segundos=5):
+    """Espera (como mucho unos segundos) a que acabe un guardado en curso.
+    Se usa al cerrar, para no cortar a medias el archivo de ajustes."""
+    if _SAVE_LOCK.acquire(timeout=segundos):
+        _SAVE_LOCK.release()
+
 # Leer, cambiar y guardar es UNA operacion. Sin este cerrojo, dos cambios a
 # la vez (la consulta en segundo plano que apunta las organizaciones y la
 # persona cambiando de tema o de cuenta) leian lo mismo y el que guardaba el

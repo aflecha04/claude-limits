@@ -130,7 +130,7 @@ def cierre(tmp_path_factory):
                       '--noconsole')
 
 
-@pytest.mark.parametrize('que', ['consulta', 'version', 'apariencia', 'panel'])
+@pytest.mark.parametrize('que', ['x', 'consulta', 'version', 'apariencia', 'panel'])
 def test_el_exe_cierra_sin_fatal_error(cierre, tmp_path, que):
     """El error que veia el usuario al cerrar ("Fatal Error - alloc: invalid
     block") lo ensena Windows desde el .exe: aqui se cierra el widget

@@ -2,6 +2,10 @@
 """El widget: une las piezas (panel, menu, dibujo...) y lleva los datos y
 los temporizadores."""
 
+import gc
+import os
+import queue
+import sys
 import threading
 import tkinter as tk
 import tkinter.font as tkfont
@@ -10,7 +14,7 @@ from . import tema as T
 from . import actualizaciones
 from .tema import apply_theme, apply_scale, px, mpx
 from .canal import APP_NAME
-from .config import load_cfg, save_cfg, CAMBIO
+from .config import load_cfg, save_cfg, CAMBIO, esperar_guardados
 from .api import (fetch_session, NoKey, KeyExpired, countdown,
                   countdown_clock, _reset_secs, REFRESH_MS, TOPMOST_MS,
                   Frenado, REFRESH_FRENADO_MS, FRENADO_DURA_MS,
@@ -19,7 +23,7 @@ from .sistema import (_dpi_aware, round_corners, asegurar_fuera_de_barra,
                       log_error, tapado)
 from .panel import Panel
 from .menu import Menu
-from .ajustes import Ajustes
+from .ajustes import Ajustes, _GUARDAR_LOCK
 from .dibujo import Dibujo
 from .dialogos import Dialogos
 from .posicion import Posicion
@@ -128,6 +132,10 @@ class Glass(Panel, Menu, Ajustes, Dibujo, Dialogos, Posicion):
         self._reset_pedido = None
         self._instalando = False
         self._fallos_vistos = set()
+        self._cerrando = False
+        # lo que traen los hilos de fondo espera aqui a que lo recoja la
+        # ventana (ver _desde_hilo)
+        self._buzon = queue.SimpleQueue()
 
         self._build()               # crea tambien el menu contextual
         self._bind_drag()
@@ -136,8 +144,11 @@ class Glass(Panel, Menu, Ajustes, Dibujo, Dialogos, Posicion):
         self.refresh()
         self._tick_topmost()
         self._tick_pantallas()
-        self._tick_countdown()
+        # el primer turno, dentro de 15 s: la consulta de arranque ya va en
+        # camino (antes se lanzaba otra igual en el mismo instante)
+        self.root.after(self.PASO_MS, self._tick_countdown)
         self._tick_clock()
+        self._tick_buzon()
         self.root.after(actualizaciones.PRIMERA_MS, self._tick_actualizaciones)
 
         # primer arranque sin clave -> pedirla UNA vez
@@ -199,10 +210,7 @@ class Glass(Panel, Menu, Ajustes, Dibujo, Dialogos, Posicion):
             self._fetch_una(tanda)
         finally:
             self._consultando = False
-            try:
-                self.root.after(0, self._tras_consulta)
-            except Exception:
-                pass                       # el widget ya se habia cerrado
+            self._desde_hilo(self._tras_consulta)
 
     def _tras_consulta(self):
         if self._repetir:
@@ -212,17 +220,17 @@ class Glass(Panel, Menu, Ajustes, Dibujo, Dialogos, Posicion):
     def _fetch_una(self, tanda):
         try:
             pct, reset_iso, data = fetch_session()
-            self.root.after(0, self._apply, pct, reset_iso, None, data, tanda)
+            self._desde_hilo(self._apply, pct, reset_iso, None, data, tanda)
         except Frenado:
             # Claude pide calma: se mantienen los ultimos datos y se consulta
             # cada 30 s durante un rato, en vez de cada 15
-            self.root.after(0, self._frenado)
+            self._desde_hilo(self._frenado)
         except NoKey:
-            self.root.after(0, self._apply, None, None, 'nokey', None, tanda)
+            self._desde_hilo(self._apply, None, None, 'nokey', None, tanda)
         except KeyExpired:
-            self.root.after(0, self._apply, None, None, 'expired', None, tanda)
+            self._desde_hilo(self._apply, None, None, 'expired', None, tanda)
         except Exception:
-            self.root.after(0, self._apply, None, None, 'offline', None, tanda)
+            self._desde_hilo(self._apply, None, None, 'offline', None, tanda)
 
     def _apply(self, pct, reset_iso, err, data=None, tanda=None):
         if tanda is not None and tanda != self._tanda:
@@ -370,10 +378,7 @@ class Glass(Panel, Menu, Ajustes, Dibujo, Dialogos, Posicion):
 
         def mirar():
             nueva = actualizaciones.comprobar()
-            try:
-                self.root.after(0, self._hay_version, nueva)
-            except Exception:
-                pass                       # el widget ya se habia cerrado
+            self._desde_hilo(self._hay_version, nueva)
         try:
             threading.Thread(target=mirar, daemon=True).start()
         except Exception:
@@ -442,7 +447,7 @@ class Glass(Panel, Menu, Ajustes, Dibujo, Dialogos, Posicion):
                 ok = actualizaciones.instalar(url_exe)
             except Exception as ex:
                 log_error(f'ACTUALIZACION FALLIDA\n  {ex}')
-            self.root.after(0, terminar, ok)
+            self._desde_hilo(terminar, ok)
 
         def terminar(ok):
             if ok:
@@ -458,10 +463,92 @@ class Glass(Panel, Menu, Ajustes, Dibujo, Dialogos, Posicion):
                 f'  {pagina or actualizaciones.ULTIMA_URL}')
         threading.Thread(target=bajar, daemon=True).start()
 
+    # ---- hilos de fondo y cierre ----------------------------------------
+    # Tcl/Tk (la libreria de las ventanas) solo admite que le hable el hilo
+    # principal. Si le habla otro, o si otro hilo es el ultimo en soltar la
+    # ventana, una imagen o una fuente, aborta el programa con el error de
+    # Windows "Fatal Error - alloc: invalid block". Por eso:
+    #  - los hilos de fondo no tocan la ventana: dejan el resultado en un
+    #    buzon (una cola de Python, que no es de Tcl) y la ventana lo recoge;
+    #  - la limpieza de memoria de Python solo se hace en el hilo principal;
+    #  - al cerrar, el programa termina en el acto, sin esperar a los hilos.
+    BUZON_MS = 50
+    LIMPIEZA_CADA = 600        # vueltas del buzon: unos 30 s
+
+    def _desde_hilo(self, fn, *args):
+        """Lo llaman los hilos de fondo para pasar su resultado a la ventana."""
+        if not self._cerrando:
+            self._buzon.put((fn, args))
+
+    def _tick_buzon(self):
+        if self._cerrando:
+            return
+        while True:
+            try:
+                fn, args = self._buzon.get_nowait()
+            except queue.Empty:
+                break
+            try:
+                fn(*args)
+            except Exception:
+                self._fallo_de(f'RESULTADO DE FONDO ({getattr(fn, "__name__", fn)})')
+        self._vueltas_buzon = getattr(self, '_vueltas_buzon', 0) + 1
+        if self._vueltas_buzon >= self.LIMPIEZA_CADA:
+            self._vueltas_buzon = 0
+            gc.collect()
+        self.root.after(self.BUZON_MS, self._tick_buzon)
+
     def close(self, e=None):
-        self._panel_ocultar()
-        self._save_pos()
-        self.root.destroy()
+        if self._cerrando:
+            return                     # doble clic en la X
+        self._cerrando = True
+        for paso in (self._panel_ocultar, self._save_pos):
+            try:
+                paso()
+            except Exception:
+                pass
+        # NO se destruye la ventana aqui: close() se llama desde dentro del
+        # clic en la X, y Tcl/Tk sigue usando el lienzo despues de que
+        # vuelva. Destruirlo a mitad de su propio clic dejaba memoria de Tcl
+        # liberada dos veces y Windows ensenaba "Fatal Error - alloc:
+        # invalid block". Se esconde, se sale del bucle de la ventana cuando
+        # el clic ha terminado, y run() cierra el programa.
+        try:
+            self.root.withdraw()
+        except tk.TclError:
+            pass
+        try:
+            self.root.after_idle(self.root.quit)
+        except tk.TclError:
+            pass
 
     def run(self):
-        self.root.mainloop()
+        # La limpieza automatica de memoria de Python puede saltar en
+        # cualquier hilo y, si ese dia le toca soltar una imagen de la
+        # ventana, lo hace desde el hilo equivocado. Se apaga y se hace a
+        # mano en el hilo principal (ver _tick_buzon).
+        gc.disable()
+        try:
+            self.root.mainloop()
+        finally:
+            self._salir()
+
+    @staticmethod
+    def _salir():
+        """Termina el proceso en cuanto se cierra la ventana.
+
+        Sin desmontar la ventana pieza a pieza ni esperar a que Python se
+        recoja solo: en ese desmontaje es donde Tcl/Tk abortaba (y, si una
+        consulta a Claude seguia en marcha, su hilo acababa soltando la
+        ventana desde fuera). Se espera, como mucho unos segundos, a que
+        acabe de guardarse cualquier ajuste, y se sale sin mas: Windows
+        recoge la ventana y la memoria del proceso."""
+        if _GUARDAR_LOCK.acquire(timeout=5):     # tema, color y tamano
+            _GUARDAR_LOCK.release()
+        esperar_guardados(5)                     # cuentas y posicion
+        try:
+            sys.stdout.flush()
+            sys.stderr.flush()
+        except Exception:
+            pass
+        os._exit(0)

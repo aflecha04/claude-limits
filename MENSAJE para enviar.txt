@@ -1,6 +1,7 @@
-Claude Limits 1.2
+Claude Limits 1.3
 
 NUEVO
+- Al cerrarlo ya no sale el error de Windows "Fatal Error - alloc: invalid block".
 - Mas fiable: al llegar la hora del reinicio ya no se pone a consultar sin parar.
 - "Sin conexion" solo sale si de verdad no hay conexion (un corte de un momento ya no borra la cifra).
 - "Clave caducada" solo sale si la clave ha caducado de verdad.

@@ -164,7 +164,7 @@ class Dialogos:
                     datos = 'rechazada'
                 except Exception:
                     datos = (None, None)          # sin red: se guarda igual
-                self.root.after(0, terminar, datos)
+                self._desde_hilo(terminar, datos)
 
             def terminar(datos):
                 if not w.winfo_exists():
@@ -256,7 +256,7 @@ class Dialogos:
             def mostrar():
                 if w.winfo_exists():
                     pintar(orgs, c.get('org_id'))
-            self.root.after(0, mostrar)
+            self._desde_hilo(mostrar)
         threading.Thread(target=recargar, daemon=True).start()
 
         self._place(w, self.root.winfo_x(), self.root.winfo_y() - mpx(160))
@@ -367,7 +367,7 @@ class Dialogos:
                        'Puedes volver a intentarlo.')
             except Exception as ex:
                 res = f'No se ha podido abrir el navegador. {ex}'
-            self.root.after(0, fin, res)
+            self._desde_hilo(fin, res)
 
         def abrir():
             if estado['abierto']:
