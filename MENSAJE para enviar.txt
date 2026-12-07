@@ -1,12 +1,8 @@
-Claude Limits 1.3
+Claude Limits 1.4
 
 NUEVO
+- Temas: con el "+" junto a Oscuro / Claro eliges el aspecto. Nuevo tema Flecha: blanco o grafito, verde Flecha, letra Figtree y barra fina.
 - Al cerrarlo ya no sale el error de Windows "Fatal Error - alloc: invalid block".
-- Mas fiable: al llegar la hora del reinicio ya no se pone a consultar sin parar.
-- "Sin conexion" solo sale si de verdad no hay conexion (un corte de un momento ya no borra la cifra).
-- "Clave caducada" solo sale si la clave ha caducado de verdad.
-- No se pierden el tema ni la cuenta elegida al cambiarlos.
-- La actualizacion comprueba la descarga antes de instalarla.
 
 ACTUALIZAR
 Si ya lo tienes, el propio widget te avisa y se instala con un clic. Si vienes de la 1.1 y tras actualizar no se abre solo, abrelo una vez desde el menu Inicio.

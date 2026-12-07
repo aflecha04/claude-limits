@@ -33,8 +33,9 @@ class Dibujo:
         Solo cambia con el tema, el color o el tamano, no con el porcentaje,
         asi que se dibuja una vez y cada repintado parte de una copia.
         """
-        key = (T.THEME, T.ACCENT_NAME, T.W, T.H, self.bar_x0, self.bar_x1,
-               self.bar_y, self.bar_h)
+        carril = not self._solo_texto()
+        key = (T.ESTILO, T.THEME, T.ACCENT_NAME, T.W, T.H, self.bar_x0,
+               self.bar_x1, self.bar_y, self.bar_h, carril)
         cache = getattr(self, '_base_cache', None)
         if cache is None:
             cache = self._base_cache = {}
@@ -54,18 +55,41 @@ class Dibujo:
         rr = (y1 - y0) // 2
         # Carril liso: el contorno y la sombra interior de antes le daban
         # un aire de relieve antiguo y emborronaban el canto.
-        d.rounded_rectangle([x0, y0, x1, y1], radius=rr, fill=T.TRACK)
+        if carril:
+            d.rounded_rectangle([x0, y0, x1, y1], radius=rr, fill=T.TRACK)
+        if T.MARCA:
+            self._pegar_simbolo(img)
         if len(cache) > 8:
             cache.clear()
         cache[key] = img
         return img
 
+    def _solo_texto(self):
+        """Con el estilo Flecha la barra es fina y la cifra va fuera: un aviso
+        ('Sin conexión', 'Claude duerme...') no cabe en ella, asi que ocupa
+        el sitio de la cifra y de la barra."""
+        if not T.MARCA:
+            return False
+        return bool(self.status_msg) or (self.pct is not None and self.pct >= 100)
+
+    def _pegar_simbolo(self, img):
+        """El simbolo de Flecha, a la izquierda, en el verde de la marca."""
+        try:
+            from . import marca
+            SS = self.SS
+            lado = px(16) * SS
+            mascara = marca.simbolo(lado)
+            verde = T.ACCENTS_FLECHA['flecha'][1 if T.THEME == 'dark' else 2][0]
+            img.paste(verde, (self.simb_x0 * SS, (T.H * SS - lado) // 2), mascara)
+        except Exception:
+            pass
+
     def _render_shapes(self, pct):
         # Si no ha cambiado nada de lo que se ve, se reutiliza la imagen: la
         # barra se repinta cada 15 s (y cada segundo con Claude dormido, por
         # el reloj), pero casi nunca cambia de verdad.
-        firma = (T.THEME, T.ACCENT_NAME, T.BAR_START, T.W, T.H, pct, self._rotulo()[0],
-                 self._limite_agotado())
+        firma = (T.ESTILO, T.THEME, T.ACCENT_NAME, T.BAR_START, T.W, T.H, pct,
+                 self._rotulo()[0], self._limite_agotado(), self.key_state)
         if firma == getattr(self, '_firma_barra', None) and getattr(self, '_shape_img', None):
             return self._shape_img
         self._firma_barra = firma
@@ -82,7 +106,7 @@ class Dibujo:
         fw = x0
         # relleno liso, recortado a pastilla redondeada
         mask = None
-        if pct and pct > 0:
+        if pct and pct > 0 and not self._solo_texto():
             fwf = self._fin_relleno(pct)
             fw = int(round(fwf * SS))
             w = max(1, fw - x0)
@@ -105,7 +129,7 @@ class Dibujo:
         # pasando el raton por encima. Va en el color elegido; si el relleno
         # ya llega hasta el (sesion casi llena o dormida), en el color del
         # texto de la barra, con un aro del color elegido, para que se vea.
-        if self._limite_agotado():
+        if self._limite_agotado() and not self._solo_texto():
             d = ImageDraw.Draw(img)
             r = px(3) * SS
             aro = max(2, SS * 3 // 2)
@@ -137,6 +161,17 @@ class Dibujo:
         if clave in self._FUENTES_PIL:
             return self._FUENTES_PIL[clave]
         from PIL import ImageFont
+        if T.ESTILO == 'flecha' and T.FUENTE != 'Segoe UI' and 'Segoe' not in T.FUENTE:
+            fuente = None
+            try:
+                from . import marca
+                r = marca.ruta(negrita)
+                if r:
+                    fuente = ImageFont.truetype(r, tam)
+            except Exception:
+                fuente = None
+            self._FUENTES_PIL[clave] = fuente
+            return fuente
         carpeta = os.path.join(os.environ.get('WINDIR', r'C:\Windows'), 'Fonts')
         fuente = None
         try:
@@ -163,7 +198,10 @@ class Dibujo:
         if fuente is None:
             return False
         SS = self.SS
-        tx = (self.bar_x0 + px(self.ROT_PAD)) * SS
+        tx = self._x_rotulo() * SS
+        if T.MARCA:
+            mask_relleno = None          # la cifra va fuera de la barra
+            y0, y1 = (T.H // 2 - px(10)) * SS, (T.H // 2 + px(10)) * SS
         # Centrado por la TINTA, no por la caja de la letra: se mide lo que
         # ocupa de verdad el texto (de lo alto de la cifra a la base) y se
         # coloca su centro justo en el centro de la barra. Con el centrado
@@ -175,15 +213,17 @@ class Dibujo:
         ImageDraw.Draw(letras).text((tx, base), texto, font=fuente, fill=255,
                                     anchor='ls')
         sobre = T.TEXT_ON_FILL
+        tinta = (T.ROJO if (T.MARCA and self.status_msg and self.key_state != 'ok')
+                 else T.INK)
         if mask_relleno is not None:
             zona = Image.new('L', img.size, 0)
             zona.paste(mask_relleno, (x0, y0))
             dentro = ImageChops.multiply(letras, zona)
             fuera = ImageChops.subtract(letras, dentro)
-            img.paste(T.INK, (0, 0), fuera)
+            img.paste(tinta, (0, 0), fuera)
             img.paste(sobre, (0, 0), dentro)
         else:
-            img.paste(T.INK, (0, 0), letras)
+            img.paste(tinta, (0, 0), letras)
         return True
 
     def _hook(self, item, hov, cmd):
@@ -276,6 +316,20 @@ class Dibujo:
         except Exception:
             reserva = px(62)
         self.cd_der = T.W - T.PAD - hueco_x        # el contador acaba aqui
+        if T.MARCA:
+            # [simbolo] [42%] [barra fina .....] [2h 13m] [x]
+            self.simb_x0 = T.PAD
+            self.num_x0 = T.PAD + px(16) + px(8)
+            try:
+                ancho_cifra = self.f_pct.measure('100%')
+            except Exception:
+                ancho_cifra = px(36)
+            self.bar_x0 = self.num_x0 + ancho_cifra + px(8)
+            self.bar_x1 = max(self.bar_x0 + px(40), self.cd_der - reserva - px(12))
+            self.bar_h = px(6)
+            self.bar_y = T.H // 2 - self.bar_h // 2
+            self.cd_x = self.bar_x1 + px(12)
+            return
         self.bar_x0 = T.PAD
         self.bar_x1 = max(T.PAD + px(60), self.cd_der - reserva - px(10))
         self.bar_h = px(20)
@@ -283,6 +337,13 @@ class Dibujo:
         self.cd_x = self.bar_x1 + px(10)
 
     ROT_PAD = 12                     # aire a cada lado del rotulo, en px logicos
+
+    def _x_rotulo(self):
+        """Donde empieza el rotulo: dentro de la barra o, con Flecha, a la
+        derecha del simbolo."""
+        if T.MARCA:
+            return self.num_x0
+        return self.bar_x0 + px(self.ROT_PAD)
 
     def _rotulo(self):
         """(texto, fuente) del rotulo que va dentro de la barra."""
@@ -292,7 +353,8 @@ class Dibujo:
             texto = mensaje_dormido(self.reset_iso)
             # si en algun tamano no cabe entero en la barra, el de siempre
             try:
-                hueco = (self.bar_x1 - self.bar_x0) - 2 * px(self.ROT_PAD)
+                hueco = ((self.bar_x1 - self.num_x0) if T.MARCA
+                         else (self.bar_x1 - self.bar_x0) - 2 * px(self.ROT_PAD))
                 if self.f_msg.measure(texto) > hueco:
                     texto = MENSAJE_DORMIDO
             except Exception:
@@ -324,7 +386,9 @@ class Dibujo:
         la tapa una copia en el color del relleno (_rotulo_sobre_relleno).
         """
         texto, fuente = self._rotulo()
-        return texto, self.bar_x0 + px(self.ROT_PAD), T.INK, fuente
+        tinta = (T.ROJO if (T.MARCA and self.status_msg and self.key_state != 'ok')
+                 else T.INK)
+        return texto, self._x_rotulo(), tinta, fuente
 
     def _rotulo_sobre_relleno(self, texto, tx, cy, fuente):
         """Copia del rotulo en TEXT_ON_FILL, recortada exactamente al relleno.
@@ -337,6 +401,11 @@ class Dibujo:
         y el relleno puede medir lo que de verdad mide.
         """
         c = self.cv
+        if T.MARCA:                      # la cifra no va sobre el relleno
+            sub = getattr(self, '_cv_fill', None)
+            if sub is not None:
+                c.itemconfig(self._cv_fill_id, state='hidden')
+            return
         x0 = self.bar_x0
         fin = self._fin_relleno(self.pct) if (self.pct and self.pct > 0) else x0
         ancho = int(round(fin)) - x0

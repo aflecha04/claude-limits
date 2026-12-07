@@ -314,6 +314,26 @@ class Menu:
         self._mrep.append(pintar)
         return caja
 
+    def _mmas(self, parent, accion):
+        """Circulo con un '+', a la derecha de una fila: abre mas opciones."""
+        mas = tk.Label(parent, bd=0, cursor='hand2')
+        mas.pack(side='right', padx=(mpx(6), 0))
+        mas.bind('<Button-1>', lambda e: (self._close_menu(),
+                                          self.root.after(1, accion)))
+
+        def pintar():
+            if not mas.winfo_exists():
+                return
+            im = self._color_mas_img(T.MENU_BG)
+            if im is not None:
+                mas.configure(image=im, bg=T.MENU_BG)
+                mas._img = im
+            else:
+                mas.configure(text='+', fg=T.MENU_MUTED, bg=T.MENU_BG)
+        pintar()
+        self._mrep.append(pintar)
+        return mas
+
     def _mcolores(self, parent):
         """Los colores, como circulos limpios; el elegido lleva un aro."""
         fila = tk.Frame(parent)
@@ -529,7 +549,9 @@ class Menu:
 
         self._msep(body)
         self._mseccion(body, 'Apariencia')
-        self._mchips(self._mlinea(body, 'Tema'),
+        linea_tema = self._mlinea(body, 'Tema')
+        self._mmas(linea_tema, self._temas_dialog)       # mas temas: Flecha...
+        self._mchips(linea_tema,
                      [('Oscuro', 'dark'), ('Claro', 'light')],
                      lambda: T.THEME, self._set_theme)
         self._mcolores(self._mlinea(body, 'Color'))

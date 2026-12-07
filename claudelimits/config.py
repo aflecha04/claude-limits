@@ -374,7 +374,7 @@ def _poner_datos_cuenta(nombre, email, cid):
     return save_cfg(cfg, durable=False)
 
 
-AJUSTES_IMPORTABLES = ('theme', 'accent', 'scale', 'org_id', 'orgs',
+AJUSTES_IMPORTABLES = ('theme', 'estilo', 'accent', 'scale', 'org_id', 'orgs',
                        'size_normalizado_v31')
 
 
