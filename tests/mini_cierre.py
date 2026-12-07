@@ -4,8 +4,10 @@ y sale como sale el programa (app.arrancar). Lo lanza test_cierre.py en un
 proceso aparte: si Tcl/Tk aborta al cerrar, el proceso no acaba bien (en
 Windows se queda colgado con la ventana "Fatal Error" que veia el usuario).
 
-Uso: python mini_cierre.py <carpeta de datos> <que> 
-  que = consulta | version | apariencia
+Uso: python mini_cierre.py <carpeta de datos> <que>
+  que = consulta | version | apariencia | panel
+Tambien se empaqueta como .exe (test_actualizacion_real.py), como el de
+verdad: alli es donde Windows ensena la ventana del error.
 """
 
 import os
@@ -49,7 +51,8 @@ def lenta(segundos):
 
 
 def consulta(*a, **k):
-    lenta(0.8)()
+    if que != 'panel':
+        lenta(0.8)()
     return 40, None, {'five_hour': {'utilization': 40, 'resets_at': None}}
 
 
@@ -70,7 +73,13 @@ class Glass(Original):
             self.root.after(50, self._guardar_apariencia)
 
         def cerrar_cuando_toque():
-            if en_camino.is_set() or que == 'apariencia':
+            if que == 'panel':
+                if self.pct is None:
+                    self.root.after(10, cerrar_cuando_toque)
+                    return
+                self._panel_mostrar()
+                self.root.after(500, self.close)
+            elif en_camino.is_set() or que == 'apariencia':
                 self.close()
             else:
                 self.root.after(10, cerrar_cuando_toque)

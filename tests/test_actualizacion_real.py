@@ -101,3 +101,49 @@ def test_el_widget_empaquetado_arranca(tmp_path):
     assert errores == ''
     assert visto, 'no ha aparecido la ventana del widget'
     assert sigue, 'el widget se ha cerrado solo'
+
+
+def ventanas_de_error(pid):
+    """Titulos de las ventanas del proceso que parecen un aviso de error."""
+    import ctypes
+    from ctypes import wintypes
+    u = ctypes.windll.user32
+    vistos = []
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def cada(h, _):
+        quien = wintypes.DWORD()
+        u.GetWindowThreadProcessId(h, ctypes.byref(quien))
+        if quien.value == pid and u.IsWindowVisible(h):
+            buf = ctypes.create_unicode_buffer(256)
+            u.GetWindowTextW(h, buf, 256)
+            vistos.append(buf.value)
+        return True
+    u.EnumWindows(cada, 0)
+    return [t for t in vistos if 'error' in t.lower()]
+
+
+@pytest.fixture(scope='module')
+def cierre(tmp_path_factory):
+    return empaquetar(os.path.join(REPO, 'tests', 'mini_cierre.py'),
+                      'Cierre Limits', tmp_path_factory.mktemp('cierre'),
+                      '--noconsole')
+
+
+@pytest.mark.parametrize('que', ['consulta', 'version', 'apariencia', 'panel'])
+def test_el_exe_cierra_sin_fatal_error(cierre, tmp_path, que):
+    """El error que veia el usuario al cerrar ("Fatal Error - alloc: invalid
+    block") lo ensena Windows desde el .exe: aqui se cierra el widget
+    empaquetado varias veces con algo a medias."""
+    for vez in range(4):
+        p = subprocess.Popen([str(cierre), str(tmp_path / f'{que}{vez}'), que])
+        try:
+            p.wait(timeout=40)
+            errores = []
+        except subprocess.TimeoutExpired:
+            errores = ventanas_de_error(p.pid) or ['no termina']
+        finally:
+            subprocess.run(['taskkill', '/PID', str(p.pid), '/F', '/T'],
+                           capture_output=True)
+        assert errores == [], f'vez {vez}: {errores}'
+        assert p.wait() == 0, f'vez {vez}: termina con {p.returncode}'

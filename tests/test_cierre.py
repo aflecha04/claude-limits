@@ -19,7 +19,7 @@ pytest.importorskip('tkinter')
 MINI = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mini_cierre.py')
 
 
-@pytest.mark.parametrize('que', ['consulta', 'version', 'apariencia'])
+@pytest.mark.parametrize('que', ['consulta', 'version', 'apariencia', 'panel'])
 def test_cerrar_con_algo_a_medias_no_falla(tmp_path, que):
     for vez in range(5):
         carpeta = tmp_path / f'{que}{vez}'
