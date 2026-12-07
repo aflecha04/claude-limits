@@ -41,8 +41,9 @@ class Glass(Panel, Menu, Ajustes, Dibujo, Dialogos, Posicion):
         _dpi_aware()
 
         cfg = load_cfg()
+        T.apply_estilo(cfg.get('estilo', 'claude'))
         T.set_color_propio(cfg.get('accent_hex'))
-        apply_theme(cfg.get('theme', 'dark'), cfg.get('accent', 'coral'))
+        apply_theme(cfg.get('theme', 'dark'), cfg.get('accent'))
 
         self.root = tk.Tk()
         self.root.title(APP_NAME)
@@ -328,7 +329,8 @@ class Glass(Panel, Menu, Ajustes, Dibujo, Dialogos, Posicion):
             # el menu, el panel y las ventanas abiertas, igual: delante solo
             # si algo de otro programa las tapa
             for attr in ('_menu_win', '_panel', '_dlg', '_szdlg', '_txtwin',
-                         '_orgdlg', '_coldlg', '_ayudadlg', '_avisodlg'):
+                         '_orgdlg', '_coldlg', '_ayudadlg', '_avisodlg',
+                         '_temasdlg'):
                 w = getattr(self, attr, None)
                 if w is not None and w.winfo_exists() and tapado(w):
                     w.lift()

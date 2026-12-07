@@ -223,6 +223,23 @@ class Ajustes:
         # 2) y ahora, ya con el widget repintado, persistir en segundo plano
         self._guardar_apariencia()
 
+    def _set_estilo(self, nombre):
+        """Cambia el estilo entero (colores, letra y forma de la barra)."""
+        if nombre == T.ESTILO:
+            return
+        T.apply_estilo(nombre, T.ACCENT_NAME)
+        T.elegir_fuente(self.root)
+        for f in (self.f_pct, self.f_sub, self.f_msg, self.f_pnum,
+                  self.f_ptit, self.f_pcd):
+            try:
+                f.configure(family=T.FUENTE)
+            except Exception:
+                pass
+        self._geometria_barra()
+        self._base_cache = {}
+        self._firma_barra = None
+        self._set_theme(T.THEME)            # repinta y guarda
+
     def _guardar_apariencia(self):
         """Guarda tema, color y tamano tal como estan AHORA.
 
@@ -234,6 +251,7 @@ class Ajustes:
             with _GUARDAR_LOCK, CAMBIO:
                 cfg = load_cfg()
                 cfg['theme'] = T.THEME
+                cfg['estilo'] = T.ESTILO
                 cfg['accent'] = T.ACCENT_NAME
                 propio = T.ACCENTS.get('propio')
                 if propio:

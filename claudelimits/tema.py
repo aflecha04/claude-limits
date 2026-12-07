@@ -49,6 +49,41 @@ THEMES = {
     ),
 }
 
+# Tema Flecha (la marca de Alejandro, ver el brand book): blanco y grafito,
+# verde Flecha para la barra, terracota solo para avisos, lineas finas y la
+# letra Figtree. Los grises son los de la paleta de la marca.
+THEMES_FLECHA = {
+    'dark': dict(
+        PANEL_BG='#141414', TILE_BD='#2a2a28',
+        ACCENT='#8db39a',
+        TEXT_ON_FILL='#141414',
+        MENU_BG='#1e1e1d', MENU_BD='#2a2a28', MENU_FG='#ededea',
+        MENU_MUTED='#a3a39e', MENU_HOVER='#2a2a28', MENU_ACCENT='#8db39a',
+        MENU_SEP='#2a2a28',
+        TINT='#1e1e1d', CARD_BD='#1e1e1d',
+        INK='#ededea', LABEL='#a3a39e', SUBTLE='#a3a39e',
+        TRACK='#2e2e2c', TRACK_SH='#141414', TIME='#cfcfca', BTN='#8a8a85', BTN_HOV='#ededea', CLOSE_HOV='#e07f64',
+        BAR_START='#8db39a', BAR_END='#8db39a',
+        ROJO='#e07f64',
+        ALPHA=1.0,
+    ),
+    'light': dict(
+        PANEL_BG='#fafaf9', TILE_BD='#ececea',
+        ACCENT='#2f4f3a',
+        TEXT_ON_FILL='#ffffff',
+        MENU_BG='#ffffff', MENU_BD='#dcdcd9', MENU_FG='#111111',
+        MENU_MUTED='#6f6f6b', MENU_HOVER='#f5f5f3', MENU_ACCENT='#2f4f3a',
+        MENU_SEP='#ececea',
+        TINT='#ffffff', CARD_BD='#dcdcd9',
+        INK='#111111', LABEL='#6f6f6b', SUBTLE='#6f6f6b',
+        TRACK='#ececea', TRACK_SH='#dcdcd9', TIME='#4a4a48', BTN='#9a9a96', BTN_HOV='#111111', CLOSE_HOV='#c2593f',
+        BAR_START='#2f4f3a', BAR_END='#2f4f3a',
+        ROJO='#c2593f',
+        ALPHA=1.0,
+    ),
+}
+THEMES_CLAUDE = dict(THEMES)
+
 # valores activos (se rellenan con apply_theme)
 TINT = CARD_BD = HILITE = INK = LABEL = SUBTLE = TRACK = TRACK_SH = ''
 TIME = BTN = BTN_HOV = CLOSE_HOV = BAR_START = BAR_END = ''
@@ -66,7 +101,7 @@ def apply_theme(name, acento=None):
     globals().update(THEMES[THEME])
     try:
         apply_accent(acento or ACCENT_NAME)
-    except NameError:
+    except (NameError, KeyError):
         pass                      # en el arranque aun no existe la tabla
 
 
@@ -92,14 +127,66 @@ ACCENTS = {
     'blanco':  ('Blanco',  ('#e8ecf4', '#aab2c2', '#e8ecf4', '#14171e'),
                            ('#5b6b82', '#33415a', '#33415a', '#ffffff')),
 }
+ACCENTS_CLAUDE = dict(ACCENTS)
+
+# Los de Flecha: la paleta Bosque de la marca. Nada de azul vivo ni dorado.
+ACCENTS_FLECHA = {
+    'flecha':    ('Verde Flecha', ('#8db39a', '#8db39a', '#8db39a', '#141414'),
+                                  ('#2f4f3a', '#2f4f3a', '#2f4f3a', '#ffffff')),
+    'noche':     ('Azul noche',   ('#5682bb', '#5682bb', '#5682bb', '#141414'),
+                                  ('#285388', '#285388', '#285388', '#ffffff')),
+    'terracota': ('Terracota',    ('#d9704f', '#d9704f', '#d9704f', '#141414'),
+                                  ('#c45e3d', '#c45e3d', '#c45e3d', '#ffffff')),
+    'jade':      ('Jade',         ('#37a88a', '#37a88a', '#37a88a', '#141414'),
+                                  ('#1f8068', '#1f8068', '#1f8068', '#ffffff')),
+    'granate':   ('Granate',      ('#c06470', '#c06470', '#c06470', '#141414'),
+                                  ('#88303d', '#88303d', '#88303d', '#ffffff')),
+    'tinta':     ('Tinta',        ('#ededea', '#ededea', '#ededea', '#141414'),
+                                  ('#111111', '#111111', '#111111', '#ffffff')),
+}
+
 ACCENT_NAME = 'coral'
+
+# ─── Estilos (familias de temas) ────────────────────────────────────────
+# Oscuro y Claro son el modo; el estilo es el aspecto entero: colores,
+# colores a elegir, letra y forma de la barra. Se eligen en el "+" que hay
+# junto a Oscuro / Claro.
+ESTILOS = {
+    'claude': dict(nombre='Claude', temas=THEMES_CLAUDE, acentos=ACCENTS_CLAUDE,
+                   acento='coral', marca=False),
+    'flecha': dict(nombre='Flecha', temas=THEMES_FLECHA, acentos=ACCENTS_FLECHA,
+                   acento='flecha', marca=True),
+}
+ESTILO = 'claude'
+# con el estilo Flecha: simbolo a la izquierda, la cifra fuera y barra fina
+MARCA = False
+
+
+def apply_estilo(nombre, acento=None):
+    """Cambia de estilo conservando el modo (oscuro/claro) y, si existe en
+    el estilo nuevo, el color elegido (el color propio vale en todos)."""
+    global ESTILO, MARCA
+    ESTILO = nombre if nombre in ESTILOS else 'claude'
+    e = ESTILOS[ESTILO]
+    MARCA = e['marca']
+    THEMES.clear()
+    THEMES.update(e['temas'])
+    propio = ACCENTS.get('propio')
+    ACCENTS.clear()
+    ACCENTS.update(e['acentos'])
+    if propio:
+        ACCENTS['propio'] = propio
+    if acento not in ACCENTS:
+        acento = e['acento']
+    apply_theme(THEME, acento)
 
 
 def apply_accent(nombre):
     """Aplica el color elegido encima del tema activo."""
     global ACCENT_NAME, BAR_START, BAR_END, ACCENT, MENU_ACCENT, TEXT_ON_FILL
     global TEXT_ON_ACCENT
-    ACCENT_NAME = nombre if nombre in ACCENTS else 'coral'
+    ACCENT_NAME = (nombre if nombre in ACCENTS
+                   else ESTILOS[ESTILO]['acento'])
     _, oscuro, claro = ACCENTS[ACCENT_NAME]
     ini, fin, suave, sobre = oscuro if THEME == 'dark' else claro
     # Relleno liso, de un solo color: el degradado oscurecia el final de la
@@ -242,7 +329,18 @@ FUENTE = 'Segoe UI'
 
 
 def elegir_fuente(root):
+    """La letra del estilo: Figtree con Flecha (si se puede cargar), si no la
+    de Windows."""
     global FUENTE
+    FUENTE = 'Segoe UI'
+    if ESTILO == 'flecha':
+        try:
+            from . import marca
+            if marca.cargar(root):
+                FUENTE = marca.FAMILIA
+                return
+        except Exception:
+            pass
     try:
         import tkinter.font as tkfont
         if 'Segoe UI Variable Text' in tkfont.families(root):

@@ -1,5 +1,5 @@
 ===========================================================
-  Claude Limits 1.3
+  Claude Limits 1.4
   Widget de escritorio: uso y limites de tu cuenta de Claude
   (antes se llamaba ClaudeGlass)
 ===========================================================

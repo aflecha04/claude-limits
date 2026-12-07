@@ -391,6 +391,100 @@ class Dialogos:
     MUESTRAS = ('#ef4444', '#f97316', '#f59e0b', '#eab308', '#84cc16', '#22c55e',
                 '#14b8a6', '#06b6d4', '#3b82f6', '#6366f1', '#a855f7', '#ec4899')
 
+    def _muestra_estilo(self, clave, ancho, alto, fondo):
+        """Dibujo pequeno de la barra con los colores de un estilo, en el modo
+        (oscuro / claro) que este puesto."""
+        if not HAVE_PIL:
+            return None
+        e = T.ESTILOS[clave]
+        t = e['temas'][T.THEME if T.THEME in e['temas'] else 'dark']
+        _n, oscuro, claro = e['acentos'][e['acento']]
+        relleno = (oscuro if T.THEME == 'dark' else claro)[0]
+
+        def dib(d, SS):
+            d.rounded_rectangle([0, 0, ancho * SS - 1, alto * SS - 1],
+                                radius=mpx(8) * SS, fill=t['TINT'],
+                                outline=t['MENU_BD'], width=SS)
+            cy = alto * SS // 2
+            if e['marca']:
+                # simbolo y barra fina
+                lado = mpx(14) * SS
+                try:
+                    from . import marca
+                    d._image.paste(relleno, (mpx(10) * SS, cy - lado // 2),
+                                   marca.simbolo(lado))
+                except Exception:
+                    pass
+                h = max(SS, mpx(3) * SS)
+                x0, x1 = mpx(32) * SS, (ancho - mpx(12)) * SS
+                d.rounded_rectangle([x0, cy - h, x1, cy + h], radius=h,
+                                    fill=t['TRACK'])
+                d.rounded_rectangle([x0, cy - h, x0 + (x1 - x0) * 45 // 100,
+                                     cy + h], radius=h, fill=relleno)
+            else:
+                h = mpx(8) * SS
+                x0, x1 = mpx(12) * SS, (ancho - mpx(12)) * SS
+                d.rounded_rectangle([x0, cy - h, x1, cy + h], radius=h,
+                                    fill=t['TRACK'])
+                d.rounded_rectangle([x0, cy - h, x0 + (x1 - x0) * 45 // 100,
+                                     cy + h], radius=h, fill=relleno)
+        return self._img_cache(('estilo', clave, T.THEME, ancho), dib, ancho,
+                               alto, fondo)
+
+    def _temas_dialog(self, e=None):
+        """Los estilos del widget: Claude (el de siempre) y Flecha. Oscuro o
+        claro se sigue eligiendo en el menu; aqui se elige el aspecto."""
+        previa = getattr(self, '_temasdlg', None)
+        if previa is not None and previa.winfo_exists():
+            previa.lift(); previa.focus_force(); return
+        w = self._ventana('Temas', mpx(280))
+        self._temasdlg = w
+        cuerpo = w._cuerpo
+        tk.Label(cuerpo, text='Oscuro o claro se elige en el menú.',
+                 bg=T.MENU_BG, fg=T.MENU_MUTED, font=(T.FUENTE, -mpx(10)),
+                 anchor='w').pack(fill='x', padx=mpx(18), pady=(0, mpx(8)))
+
+        def elegir(clave):
+            self._temasdlg = None
+            w.destroy()
+            self.root.after(1, lambda: self._set_estilo(clave))
+
+        for clave, est in T.ESTILOS.items():
+            activo = clave == T.ESTILO
+            fila = tk.Frame(cuerpo, bg=T.MENU_BG, cursor='hand2')
+            fila.pack(fill='x', padx=mpx(10), pady=mpx(2))
+            partes = [fila]
+            im = self._muestra_estilo(clave, mpx(120), mpx(30), T.MENU_BG)
+            if im is not None:
+                li = tk.Label(fila, image=im, bd=0, bg=T.MENU_BG)
+                li._img = im
+                li.pack(side='left', padx=(mpx(8), mpx(10)), pady=mpx(6))
+                partes.append(li)
+            lt = tk.Label(fila, text=est['nombre'], bg=T.MENU_BG, fg=T.MENU_FG,
+                          font=(T.FUENTE, -mpx(12), 'bold' if activo else 'normal'),
+                          anchor='w')
+            lt.pack(side='left')
+            partes.append(lt)
+            if activo:
+                fi = self._fuente_iconos()
+                lm = tk.Label(fila, text=('\uE73E' if fi else '\u2713'),
+                              bg=T.MENU_BG, fg=T.MENU_ACCENT,
+                              font=((fi, -mpx(12)) if fi else (T.FUENTE, -mpx(13))))
+                lm.pack(side='right', padx=(0, mpx(10)))
+                partes.append(lm)
+
+            def pintar(bg, partes=partes):
+                for p in partes:
+                    p.configure(bg=bg)
+            for p in partes:
+                p.bind('<Enter>', lambda ev, f=pintar: f(T.MENU_HOVER))
+                p.bind('<Leave>', lambda ev, f=pintar: f(T.MENU_BG))
+                p.bind('<Button-1>', lambda ev, k=clave: elegir(k))
+        tk.Frame(cuerpo, bg=T.MENU_BG, height=mpx(10)).pack(fill='x')
+        self._place(w, self.root.winfo_x(), self.root.winfo_y() - mpx(150))
+        round_corners(w)
+        w.focus_force()
+
     def _color_dialog(self, e=None):
         """Elegir un color propio: muestras para ir rapido o su codigo
         (#1e90ff), con la papelera para borrarlo. Todo dibujado con el mismo
