@@ -11,7 +11,15 @@ from claudelimits import actualizaciones, config, marca            # noqa: E402
 from claudelimits import tema as T                                   # noqa: E402
 from claudelimits import widget as W                                 # noqa: E402
 from conftest import clave, leido_del_disco                          # noqa: E402
-from test_widget import correr, uso, fecha, errores                  # noqa: E402
+from test_widget import correr, uso, fecha, errores as _errores      # noqa: E402
+
+
+def errores(datos):
+    """Los fallos apuntados, sin los avisos que dicen 'no es un fallo' (en
+    el Windows de GitHub la ventana pierde a veces su marca de la barra de
+    tareas y el widget lo corrige y lo apunta)."""
+    bloques = _errores(datos).split('\n===== ')
+    return ''.join(b for b in bloques if b.strip() and 'no es un fallo' not in b)
 
 
 @pytest.fixture
